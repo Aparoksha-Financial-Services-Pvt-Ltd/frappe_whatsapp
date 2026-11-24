@@ -214,7 +214,11 @@ class WhatsAppMessage(Document):
             field_names = template.field_names.split(",") if template.field_names else template.sample_values.split(",")
 
             if self.body_param is not None:
-                params = list(json.loads(self.body_param).values())
+                # Keys starting with "button_" feed dynamic URL buttons, not the body
+                params = [
+                    v for k, v in json.loads(self.body_param).items()
+                    if not str(k).startswith("button_")
+                ]
                 for param in params:
                     parameters.append({"type": "text", "text": param})
                     template_parameters.append(param)
@@ -312,6 +316,19 @@ class WhatsAppMessage(Document):
             # "sub_type must be one of {...}" errors since Meta no longer
             # accepts `phone_number`. See issue #188.
             button_parameters = []
+
+            # Values for dynamic URL buttons when there is no reference document
+            # (e.g. bulk messages): columns named button_1, button_2, ... in the
+            # recipient data, used in button order.
+            button_values = []
+            if not (self.reference_doctype and self.reference_name):
+                source = dict(self.flags.custom_ref_doc or {})
+                if self.body_param:
+                    source.update(json.loads(self.body_param))
+                button_values = [
+                    v for k, v in source.items() if str(k).startswith("button_")
+                ]
+
             for idx, btn in enumerate(template.buttons):
                 # Shift index if MPM was added at index 0
                 current_idx = str(idx + 1) if has_mpm else str(idx)
@@ -324,8 +341,15 @@ class WhatsAppMessage(Document):
                         "parameters": [{"type": "payload", "payload": btn.button_label}]
                     })
                 elif btn.button_type == "Visit Website" and btn.url_type == "Dynamic":
-                    ref_doc = frappe.get_doc(self.reference_doctype, self.reference_name)
-                    url = ref_doc.get_formatted(btn.website_url)
+                    if self.reference_doctype and self.reference_name:
+                        ref_doc = frappe.get_doc(self.reference_doctype, self.reference_name)
+                        url = ref_doc.get_formatted(btn.website_url)
+                    elif button_values:
+                        url = button_values.pop(0)
+                    else:
+                        # No value available; Meta will reject the message and
+                        # the failure shows on the WhatsApp Message.
+                        continue
                     button_parameters.append({
                         "type": "button",
                         "sub_type": "url",

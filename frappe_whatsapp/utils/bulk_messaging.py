@@ -31,6 +31,80 @@ def import_recipients(list_name, doctype, mobile_field, name_field=None, filters
     
     return count
 
+MOBILE_HEADERS = ("mobile_number", "mobile", "phone", "phone_number", "number")
+NAME_HEADERS = ("recipient_name", "name")
+
+
+def parse_recipients_csv(content, default_country_code=None):
+    """Parse CSV text into WhatsApp Recipient rows.
+
+    Header row required. `mobile_number` (or mobile/phone) is mandatory,
+    `name`/`recipient_name` is optional. Every other column goes into
+    recipient_data in column order, so for a template with Unique variables
+    the column order must match the template's variable order. Columns named
+    button_1, button_2... feed dynamic URL buttons.
+    """
+    import csv
+    import io
+    import re
+
+    if isinstance(content, bytes):
+        content = content.decode("utf-8-sig", errors="replace")
+    content = content.lstrip("﻿")
+
+    reader = csv.DictReader(io.StringIO(content))
+    if not reader.fieldnames:
+        frappe.throw("The CSV file is empty")
+
+    headers = {h: (h or "").strip().lower().replace(" ", "_") for h in reader.fieldnames}
+    mobile_col = next((h for h, n in headers.items() if n in MOBILE_HEADERS), None)
+    if not mobile_col:
+        frappe.throw("CSV needs a header named mobile_number (or mobile / phone)")
+    name_col = next((h for h, n in headers.items() if n in NAME_HEADERS), None)
+
+    rows, errors, seen = [], [], set()
+    for line_no, row in enumerate(reader, start=2):
+        raw = (row.get(mobile_col) or "").strip()
+        if not any((v or "").strip() for v in row.values() if v is not None):
+            continue  # blank line
+
+        number = re.sub(r"[\s\-()]", "", raw)
+        if number.startswith("+"):
+            number = number[1:]
+        if default_country_code and len(number) == 10:
+            number = f"{str(default_country_code).strip().lstrip('+')}{number}"
+        if not number.isdigit() or not 8 <= len(number) <= 15:
+            errors.append(f"Row {line_no}: invalid mobile number '{raw}'")
+            continue
+        if number in seen:
+            errors.append(f"Row {line_no}: duplicate number {number} skipped")
+            continue
+        seen.add(number)
+
+        data = {
+            headers[h]: (v or "").strip()
+            for h, v in row.items()
+            if h not in (mobile_col, name_col) and h is not None
+        }
+        rows.append({
+            "mobile_number": number,
+            "recipient_name": (row.get(name_col) or "").strip() if name_col else "",
+            "recipient_data": json.dumps(data),
+        })
+
+    return rows, errors
+
+
+@frappe.whitelist()
+def import_recipients_from_csv(file_url, default_country_code=None):
+    """Read an uploaded CSV and return recipient rows for the Bulk WhatsApp Message form."""
+    file_doc = frappe.get_doc("File", {"file_url": file_url})
+    if not (file_doc.file_name or "").lower().endswith(".csv"):
+        frappe.throw("Please upload a .csv file")
+    rows, errors = parse_recipients_csv(file_doc.get_content(), default_country_code)
+    return {"rows": rows, "errors": errors}
+
+
 @frappe.whitelist()
 def schedule_bulk_messages():
     """Background job to process bulk WhatsApp messages"""
