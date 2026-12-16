@@ -1,6 +1,9 @@
 frappe.ui.form.on('Bulk WhatsApp Message', {
     refresh: function(frm) {
         if (frm.doc.docstatus === 0) {
+            frm.add_custom_button(__('Download CSV Template'), function() {
+                window.open('/api/method/frappe_whatsapp.utils.bulk_messaging.download_recipients_csv_template');
+            }, __('CSV'));
             frm.add_custom_button(__('Import Recipients from CSV'), function() {
                 frappe.prompt([
                     {
@@ -8,7 +11,7 @@ frappe.ui.form.on('Bulk WhatsApp Message', {
                         fieldtype: 'Attach',
                         label: __('CSV File'),
                         reqd: 1,
-                        description: __('Header row required: mobile_number, name (optional), then one column per template variable in order. Use button_1 for a dynamic URL button.')
+                        description: __('Header row required: mobile_number, name (optional), then one column per template variable in order. Use button_1 for a dynamic URL button. An optional campaign column sets the Campaign field.')
                     },
                     {
                         fieldname: 'country_code',
@@ -35,6 +38,9 @@ frappe.ui.form.on('Bulk WhatsApp Message', {
                                 frm.add_child('recipients', row);
                             });
                             frm.refresh_field('recipients');
+                            if (r.message.campaign && frappe.meta.has_field(frm.doctype, 'campaign')) {
+                                frm.set_value('campaign', r.message.campaign);
+                            }
                             let msg = __('{0} recipient(s) imported', [(r.message.rows || []).length]);
                             if ((r.message.errors || []).length) {
                                 msg += '<br><br>' + r.message.errors.slice(0, 20).join('<br>');
@@ -43,7 +49,7 @@ frappe.ui.form.on('Bulk WhatsApp Message', {
                         }
                     });
                 }, __('Import Recipients from CSV'), __('Import'));
-            });
+            }, __('CSV'));
         }
 
         // Add progress bar

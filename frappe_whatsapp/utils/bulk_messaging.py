@@ -61,8 +61,9 @@ def parse_recipients_csv(content, default_country_code=None):
     if not mobile_col:
         frappe.throw("CSV needs a header named mobile_number (or mobile / phone)")
     name_col = next((h for h, n in headers.items() if n in NAME_HEADERS), None)
+    campaign_col = next((h for h, n in headers.items() if n == "campaign"), None)
 
-    rows, errors, seen = [], [], set()
+    rows, errors, seen, campaigns = [], [], set(), set()
     for line_no, row in enumerate(reader, start=2):
         raw = (row.get(mobile_col) or "").strip()
         if not any((v or "").strip() for v in row.values() if v is not None):
@@ -81,10 +82,14 @@ def parse_recipients_csv(content, default_country_code=None):
             continue
         seen.add(number)
 
+        if campaign_col and (row.get(campaign_col) or "").strip():
+            campaigns.add(row[campaign_col].strip())
+
+        # the campaign column belongs to the batch, not to the template variables
         data = {
             headers[h]: (v or "").strip()
             for h, v in row.items()
-            if h not in (mobile_col, name_col) and h is not None
+            if h not in (mobile_col, name_col, campaign_col) and h is not None
         }
         rows.append({
             "mobile_number": number,
@@ -92,7 +97,31 @@ def parse_recipients_csv(content, default_country_code=None):
             "recipient_data": json.dumps(data),
         })
 
-    return rows, errors
+    campaign = None
+    if len(campaigns) == 1:
+        campaign = next(iter(campaigns))
+    elif len(campaigns) > 1:
+        errors.append(
+            "Several campaigns found in the CSV (%s). Campaign was not set; use one campaign per batch."
+            % ", ".join(sorted(campaigns))
+        )
+
+    return rows, errors, campaign
+
+
+@frappe.whitelist()
+def download_recipients_csv_template(variables=None):
+    """Sample CSV for the Bulk WhatsApp Message import.
+
+    `variables` is an optional comma separated list of template variable
+    columns, e.g. "customer_name,amount,button_1".
+    """
+    extra = [v.strip() for v in (variables or "").split(",") if v.strip()] or ["var_1", "var_2", "button_1"]
+    header = ["mobile_number", "name", "campaign"] + extra
+    sample = ["919876543210", "Sample Customer", "Campaign Name"] + [f"sample_{v}" for v in extra]
+    frappe.response["filename"] = "bulk_whatsapp_recipients_template.csv"
+    frappe.response["filecontent"] = ",".join(header) + "\n" + ",".join(sample) + "\n"
+    frappe.response["type"] = "download"
 
 
 @frappe.whitelist()
@@ -101,8 +130,8 @@ def import_recipients_from_csv(file_url, default_country_code=None):
     file_doc = frappe.get_doc("File", {"file_url": file_url})
     if not (file_doc.file_name or "").lower().endswith(".csv"):
         frappe.throw("Please upload a .csv file")
-    rows, errors = parse_recipients_csv(file_doc.get_content(), default_country_code)
-    return {"rows": rows, "errors": errors}
+    rows, errors, campaign = parse_recipients_csv(file_doc.get_content(), default_country_code)
+    return {"rows": rows, "errors": errors, "campaign": campaign}
 
 
 @frappe.whitelist()
