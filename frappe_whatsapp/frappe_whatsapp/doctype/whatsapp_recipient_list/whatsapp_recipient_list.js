@@ -1,5 +1,52 @@
 frappe.ui.form.on('WhatsApp Recipient List', {
     refresh: function(frm) {
+        if (!frm.is_new()) {
+            frm.add_custom_button(__('Download CSV Template'), function() {
+                window.open('/api/method/frappe_whatsapp.utils.bulk_messaging.download_recipients_csv_template');
+            }, __('CSV'));
+            frm.add_custom_button(__('Import from CSV'), function() {
+                frappe.prompt([
+                    {
+                        fieldname: 'file',
+                        fieldtype: 'Attach',
+                        label: __('CSV File'),
+                        reqd: 1,
+                        description: __('Header row required: mobile_number, name (optional), then one column per template variable in order. Use button_1 for a dynamic URL button.')
+                    },
+                    {
+                        fieldname: 'country_code',
+                        fieldtype: 'Data',
+                        label: __('Country Code'),
+                        description: __('Added in front of 10-digit numbers, e.g. 91. Leave empty if numbers already include it.')
+                    },
+                    {
+                        fieldname: 'replace',
+                        fieldtype: 'Check',
+                        label: __('Replace existing recipients'),
+                        default: 1
+                    }
+                ], function(values) {
+                    frappe.call({
+                        method: 'frappe_whatsapp.utils.bulk_messaging.import_recipients_csv_to_list',
+                        args: {
+                            list_name: frm.doc.name,
+                            file_url: values.file,
+                            default_country_code: values.country_code,
+                            replace: values.replace
+                        },
+                        callback: function(r) {
+                            if (r.message) {
+                                frappe.show_alert({
+                                    message: __('Import started. You will get a message when it is done. Large lists can take a few minutes.'),
+                                    indicator: 'blue'
+                                });
+                            }
+                        }
+                    });
+                }, __('Import Recipients from CSV'), __('Import'));
+            }, __('CSV'));
+        }
+
         frm.fields_dict.import_button.onclick = function() {
             if(!frm.doc.doctype_to_import || !frm.doc.mobile_field) {
                 frappe.throw(__('Please select a DocType and Mobile Field before importing'));

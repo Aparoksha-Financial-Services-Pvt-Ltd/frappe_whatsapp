@@ -21,6 +21,8 @@ class BulkWhatsAppMessage(Document):
     def validate(self):
         # self.validate_message()
         self.validate_recipients()
+        if self.use_template and self.attach and self.attach.startswith("/private/"):
+            frappe.throw(_("The attachment is a private file, which WhatsApp cannot download. Attach it as a public file."))
     
     def validate_message(self):
         if not self.message_content:
@@ -91,7 +93,7 @@ class BulkWhatsAppMessage(Document):
         wa_message.to = recipient.get("mobile_number")
         wa_message.message_type = "Text"
         # wa_message.message = message_content
-        wa_message.flags.custom_ref_doc = json.loads(recipient.get("recipient_data", "{}"))
+        wa_message.flags.custom_ref_doc = json.loads(recipient.get("recipient_data") or "{}")
         wa_message.bulk_message_reference = self.name
         if self.whatsapp_account:
             wa_message.whatsapp_account = self.whatsapp_account
@@ -123,9 +125,18 @@ class BulkWhatsAppMessage(Document):
         except Exception:
             self.db_set("status", "Partially Failed")
         # Update message count
-        self.db_set("sent_count", cint(self.sent_count) + 1)
-        if self.recipient_count == self.sent_count:
-            self.db_set("status", "Completed")
+        self.increment_sent_count()
+
+    def increment_sent_count(self):
+        frappe.db.sql(
+            "update `tabBulk WhatsApp Message` set sent_count = ifnull(sent_count, 0) + 1 where name = %s",
+            self.name,
+        )
+        sent_count, recipient_count, status = frappe.db.get_value(
+            self.doctype, self.name, ["sent_count", "recipient_count", "status"]
+        )
+        if cint(sent_count) >= cint(recipient_count) and status != "Partially Failed":
+            frappe.db.set_value(self.doctype, self.name, "status", "Completed", update_modified=False)
 
     def retry_failed(self):
         """Retry failed messages by re-sending to Meta.

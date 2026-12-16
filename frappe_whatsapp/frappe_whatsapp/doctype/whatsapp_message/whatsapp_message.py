@@ -246,10 +246,16 @@ class WhatsAppMessage(Document):
 
         if template.header_type:
             if self.attach:
+                if self.attach.startswith("/private/"):
+                    frappe.throw(
+                        "The header attachment is a private file, which WhatsApp cannot download "
+                        "(it fails later with error 131053, HTTP 403). Attach it as a public file."
+                    )
                 if self.attach.startswith("http"):
                     url = f'{self.attach}'
                 else:
-                    url = f'{frappe.utils.get_url()}{self.attach}'
+                    from urllib.parse import quote
+                    url = f'{frappe.utils.get_url()}{quote(self.attach)}'
                 if template.header_type == 'IMAGE':
                     data['template']['components'].append({
                         "type": "header",

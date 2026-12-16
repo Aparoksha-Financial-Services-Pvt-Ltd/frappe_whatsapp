@@ -117,21 +117,68 @@ def download_recipients_csv_template(variables=None):
     columns, e.g. "customer_name,amount,button_1".
     """
     extra = [v.strip() for v in (variables or "").split(",") if v.strip()] or ["var_1", "var_2", "button_1"]
-    header = ["mobile_number", "name", "campaign"] + extra
-    sample = ["919876543210", "Sample Customer", "Campaign Name"] + [f"sample_{v}" for v in extra]
+    header = ["mobile_number", "name"] + extra
+    sample = ["919876543210", "Sample Customer"] + [f"sample_{v}" for v in extra]
     frappe.response["filename"] = "bulk_whatsapp_recipients_template.csv"
     frappe.response["filecontent"] = ",".join(header) + "\n" + ",".join(sample) + "\n"
     frappe.response["type"] = "download"
 
 
 @frappe.whitelist()
-def import_recipients_from_csv(file_url, default_country_code=None):
-    """Read an uploaded CSV and return recipient rows for the Bulk WhatsApp Message form."""
-    file_doc = frappe.get_doc("File", {"file_url": file_url})
-    if not (file_doc.file_name or "").lower().endswith(".csv"):
+def import_recipients_csv_to_list(list_name, file_url, default_country_code=None, replace=1):
+    """Fill a WhatsApp Recipient List from an uploaded CSV, in a background job.
+
+    The rows never go through the browser, so large files (tens of thousands of
+    numbers) are fine. Same idea as importing a list from a DocType.
+    """
+    frappe.has_permission("WhatsApp Recipient List", "write", list_name, throw=True)
+    file_name = frappe.db.get_value("File", {"file_url": file_url}, "file_name") or ""
+    if not file_name.lower().endswith(".csv"):
         frappe.throw("Please upload a .csv file")
-    rows, errors, campaign = parse_recipients_csv(file_doc.get_content(), default_country_code)
-    return {"rows": rows, "errors": errors, "campaign": campaign}
+
+    frappe.enqueue(
+        "frappe_whatsapp.utils.bulk_messaging.run_csv_list_import",
+        queue="long",
+        timeout=3600,
+        list_name=list_name,
+        file_url=file_url,
+        default_country_code=default_country_code,
+        replace=cint(replace),
+        user=frappe.session.user,
+    )
+    return True
+
+
+def run_csv_list_import(list_name, file_url, default_country_code=None, replace=1, user=None):
+    """Background job for import_recipients_csv_to_list."""
+    title = "CSV Import"
+    try:
+        file_doc = frappe.get_doc("File", {"file_url": file_url})
+        rows, errors, campaign = parse_recipients_csv(file_doc.get_content(), default_country_code)
+
+        doc = frappe.get_doc("WhatsApp Recipient List", list_name)
+        if replace:
+            doc.set("recipients", [])
+        for row in rows:
+            doc.append("recipients", row)
+        doc.save()
+        frappe.db.commit()
+
+        message = f"{len(rows)} recipient(s) imported into {list_name}."
+        if errors:
+            message += f"<br><br>{len(errors)} row(s) skipped:<br>" + "<br>".join(errors[:20])
+        indicator = "orange" if errors else "green"
+    except Exception:
+        frappe.db.rollback()
+        frappe.log_error(title=f"WhatsApp recipient list CSV import failed: {list_name}")
+        message = "The CSV import failed. See Error Log for details."
+        indicator = "red"
+
+    frappe.publish_realtime(
+        "msgprint",
+        {"message": message, "title": title, "indicator": indicator},
+        user=user or frappe.session.user,
+    )
 
 
 @frappe.whitelist()
