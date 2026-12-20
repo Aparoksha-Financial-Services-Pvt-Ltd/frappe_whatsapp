@@ -20,6 +20,11 @@ frappe.query_reports["Bulk WhatsApp Responses"] = {
             "fieldname": "only_replied",
             "label": __("Only with customer reply"),
             "fieldtype": "Check"
+        },
+        {
+            "fieldname": "one_row_per_reply",
+            "label": __("One row per reply"),
+            "fieldtype": "Check"
         }
     ]
 };

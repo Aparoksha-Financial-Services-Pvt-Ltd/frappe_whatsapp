@@ -20,6 +20,7 @@ def get_columns():
         {"fieldname": "reply_count", "label": "Replies", "fieldtype": "Int", "width": 70},
         {"fieldname": "last_reply", "label": "Customer Reply", "fieldtype": "Small Text", "width": 300},
         {"fieldname": "last_reply_on", "label": "Reply On", "fieldtype": "Datetime", "width": 160},
+        {"fieldname": "all_replies", "label": "All Replies", "fieldtype": "Small Text", "width": 400},
         {"fieldname": "message_id", "label": "Meta Message ID", "fieldtype": "Data", "width": 220},
         {"fieldname": "message", "label": "WhatsApp Message", "fieldtype": "Link", "options": "WhatsApp Message", "width": 140},
     ]
@@ -57,6 +58,7 @@ def get_data(filters):
             "reply_count": 0,
             "last_reply": "",
             "last_reply_on": None,
+            "replies": [],
         }
 
     # Individual campaigns: recipients with no WhatsApp Message row (send failed before an ID existed)
@@ -68,6 +70,7 @@ def get_data(filters):
                 "status": "No message created",
                 "reply_count": 0,
                 "last_reply": "",
+                "replies": [],
             }
 
     attach_replies(rows, sent, campaign)
@@ -77,6 +80,24 @@ def get_data(filters):
         data = [d for d in data if (d["status"] or "").lower() == filters.status.lower()]
     if filters.only_replied:
         data = [d for d in data if d["reply_count"]]
+
+    for d in data:
+        d["all_replies"] = "\n".join(
+            f"[{frappe.utils.format_datetime(when)}] {text}" for text, when in d["replies"]
+        )
+
+    if filters.one_row_per_reply:
+        expanded = []
+        for d in data:
+            if not d["replies"]:
+                expanded.append(d)
+                continue
+            for text, when in d["replies"]:
+                expanded.append({**d, "last_reply": text, "last_reply_on": when})
+        data = expanded
+
+    for d in data:
+        d.pop("replies", None)
     return data
 
 
@@ -115,5 +136,7 @@ def attach_replies(rows, sent, campaign):
         if not row:
             continue
         row["reply_count"] += 1
-        row["last_reply"] = msg.message or f"[{msg.content_type}]"
+        text = msg.message or f"[{msg.content_type}]"
+        row["last_reply"] = text
         row["last_reply_on"] = msg.creation
+        row["replies"].append((text, msg.creation))
